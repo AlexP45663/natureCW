@@ -1,25 +1,100 @@
-from enum import Enum
 import numpy as np
 from numpy.typing import NDArray
 
 
 
 
-class BPP(Enum):
-    BPP1 = (12, 600)
-    BPP2 = (40, 400)
+class Problem():
     
-    def __new__(cls, n_bins, n_items):
-        obj = object.__new__(cls)
-        obj._value_ = (n_bins, n_items)
-        obj.n_bins = n_bins
-        obj.n_items = n_items
-        return obj
+    def __init__(self, bpp: int):
+        
+        match bpp:
+            case 1:
+                self.name = "BPP1"
+                self.n_bins = 12
+                self.n_items = 600
+                self.itm_weights = np.array([2*i + 1 for i in range(1, self.n_items + 1)], dtype=np.float64)
+            case 2:
+                self.name = "BPP2"
+                self.n_bins = 40
+                self.n_items = 400
+                self.itm_weights = np.array([2*i + 1 for i in range(1, self.n_items + 1)], dtype=np.float64)
+            case _:
+                raise ValueError(f"invalid BPP number: ", bpp)
+    
+    @classmethod 
+    def create_problem(cls, name: str, n_bins: int, n_items: int, itm_weights: NDArray[np.float64]):
+        name = name
+        n_bins = n_bins
+        n_items = n_items
+        itm_weights = itm_weights
 
 
+class Experiment():
+    
+    def __init__(self, name: str, evaporation_rate: float , n_ants: int, n_trials: int, max_evaluations: int):
+        
+        self.evaporation_rate = evaporation_rate
+        self.n_ants = n_ants
+        self.n_trials = n_trials
+        self.max_evals = max_evaluations
+        self.name = name
+        
+    def run(self, problem: Problem, terminal_logs = False) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+        n_runs = self.max_evaluations // self.n_ants
+       
+        best_paths = np.empty((self.n_trials, problem.n_items), dtype=np.int64)
+        best_fitnesses = np.empty(self.n_trials, dtype=np.float64)
+        for i in range(self.n_trials):
+            #print(f"run-experiment| start trial {i}")
+    
+            
+            p_matrix = generate_random_pheromones(problem=problem)
+            for _ in range(n_runs):
+    
+                paths, fitnesses = generate_paths(n_paths=self.paths_per_eval, problem=problem, p_matrix=p_matrix)
+                
+                update_pheromones(evaporation_rate=self.evaporation_rate, paths=paths, fitnesses=fitnesses, p_matrix=p_matrix)
+    
+            min_fitness_index = np.argmin(fitnesses)
+            best_paths[i] = paths[min_fitness_index].copy()
+            best_fitnesses[i] = fitnesses[min_fitness_index]
+            #print(f"run-experiment| end trial {i}")
+        #print(f"run-experiment| end")
+        self.best_paths_last = best_paths
+        self.best_fitnesses_last = best_fitnesses
+        return best_paths, best_fitnesses
+        
+    
+    
+def run_experiment(n_trials: int, max_evals: int, evaporation_rate: np.float64, paths_per_eval: int, problem: Problem) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+    
+    n_runs = max_evals // paths_per_eval
+    
+    best_paths = np.empty((n_trials, problem.n_items), dtype=np.int64)
+    best_fitnesses = np.empty(n_trials, dtype=np.float64)
+    
+    for i in range(n_trials):
+        print(f"run-experiment| start trial {i}")
+
+        
+        p_matrix = generate_random_pheromones(problem=problem)
+        for _ in range(n_runs):
+
+            paths, fitnesses = generate_paths(n_paths=paths_per_eval, problem=problem, p_matrix=p_matrix)
+            
+            update_pheromones(evaporation_rate=evaporation_rate, paths=paths, fitnesses=fitnesses, p_matrix=p_matrix)
+
+        min_fitness_index = np.argmin(fitnesses)
+        best_paths[i] = paths[min_fitness_index].copy()
+        best_fitnesses[i] = fitnesses[min_fitness_index]
+        print(f"run-experiment| end trial {i}")
+    print(f"run-experiment| end")
+    return best_paths, best_fitnesses
+    
 
     
-def print_results(problem: BPP, best_fitnesses):
+def print_results(problem: Problem, best_fitnesses):
     
     print(f"Problem: {problem.name}")
     
@@ -34,14 +109,14 @@ def print_results(problem: BPP, best_fitnesses):
         
     
     
-def run_problem(max_evals: int, problem: BPP):
+def run_problem(max_evals: int, problem: Problem):
     print("run-problem start")
 
     paths_per_eval = (50,10)
     evaporation_rates = (0.05, 0.3)
 
     n_trials = 5
-    weights = generate_item_weights(problem=problem)
+
     
     best_paths = np.empty((4, n_trials, problem.n_items), dtype=np.int64)
     best_fitnesses = np.empty((4, n_trials), dtype=np.float64)
@@ -56,7 +131,6 @@ def run_problem(max_evals: int, problem: BPP):
                 evaporation_rate=e, 
                 paths_per_eval=p, 
                 problem=problem,
-                weights=weights
                 )
 
             best_paths[experiment] = paths
@@ -71,58 +145,29 @@ def run_problem(max_evals: int, problem: BPP):
     print("run-problem end")
     return best_paths, best_fitnesses
     
-def generate_item_weights(problem: BPP) -> NDArray[np.float64]:
-    if problem == BPP.BPP1:
-        weights = np.array([2*i + 1 for i in range(1, problem.n_items + 1)], dtype=np.float64)
-    elif problem == BPP.BPP2:
-        weights = np.array([(i*i) / 4 for i in range(1, problem.n_items + 1)], dtype=np.float64) 
-    return weights
 
 
 
 
 
-def run_experiment(n_trials: int, max_evals: int, evaporation_rate: np.float64, paths_per_eval: int, problem: BPP, weights: NDArray[np.float64]) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
-    print(f"run-experiment| start")
-    n_runs = max_evals // paths_per_eval
-    
-    best_paths = np.empty((n_trials, problem.n_items), dtype=np.int64)
-    best_fitnesses = np.empty(n_trials, dtype=np.float64)
-    
-    for i in range(n_trials):
-        print(f"run-experiment| start trial {i}")
 
-        
-        p_matrix = generate_random_pheromones(problem=problem)
-        for _ in range(n_runs):
 
-            paths, fitnesses = generate_paths(n_paths=paths_per_eval, problem=problem, p_matrix=p_matrix, weights=weights)
-            
-            update_pheromones(evaporation_rate=evaporation_rate, paths=paths, fitnesses=fitnesses, p_matrix=p_matrix)
-
-        min_fitness_index = np.argmin(fitnesses)
-        best_paths[i] = paths[min_fitness_index].copy()
-        best_fitnesses[i] = fitnesses[min_fitness_index]
-        print(f"run-experiment| end trial {i}")
-    print(f"run-experiment| end")
-    return best_paths, best_fitnesses
-    
        
 
 
 
 
-def generate_random_pheromones(problem: BPP) -> NDArray[np.float64]:
+def generate_random_pheromones(problem: Problem) -> NDArray[np.float64]:
     return np.random.uniform(0.000001, 0.999999, (problem.n_items, problem.n_bins))
 
-def generate_paths(n_paths: int, problem: BPP, p_matrix: NDArray[np.float64], weights: NDArray[np.float64]) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+def generate_paths(n_paths: int, problem: Problem, p_matrix: NDArray[np.float64]) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
     
     paths = np.empty((n_paths, problem.n_items), dtype=np.int64)
     path_fitnesses = np.empty(n_paths, dtype=np.float64)
     
     for i in range(n_paths):
-        paths[i] = find_path(n_items=problem.n_items, p_matrix=p_matrix)
-        path_fitnesses[i] = evaluate_path(n_bins=problem.n_bins, path=paths[i], weights=weights)
+        paths[i] = find_path(p_matrix=p_matrix)
+        path_fitnesses[i] = evaluate_path(problem=problem, path=paths[i])
     
     return (paths, path_fitnesses)
 
@@ -136,10 +181,10 @@ def update_pheromones(evaporation_rate: np.float64, paths: NDArray[np.int64], fi
             
     p_matrix *= (1-evaporation_rate)
 
-def find_path(n_items: int, p_matrix: NDArray[np.float64]) -> NDArray[np.int64]:
-    path = np.empty(n_items, dtype=np.int64)
+def find_path(p_matrix: NDArray[np.float64]) -> NDArray[np.int64]:
+    path = np.empty(len(p_matrix), dtype=np.int64)
     
-    for i in range(n_items):
+    for i in range(len(p_matrix)):
         path[i] = pick_bin(pheromones=p_matrix[i])
     
     
@@ -150,13 +195,13 @@ def pick_bin(pheromones: NDArray[np.float64]) -> np.int64:
     return np.random.choice(len(pheromones), p=probabilities)
 
 
-def evaluate_path(n_bins: int, path: NDArray[np.int64], weights: NDArray[np.float64]) -> np.float64:
+def evaluate_path(problem: Problem, path: NDArray[np.int64]) -> np.float64:
     
-    bin_weights = np.zeros(n_bins, dtype=np.float64)
+    bin_weights = np.zeros(problem.n_bins, dtype=np.float64)
     
     
     for item, bin in enumerate(path):
-        bin_weights[bin] += weights[item]
+        bin_weights[bin] += problem.itm_weights[item]
     
     return bin_weights.max() - bin_weights.min()
         
@@ -167,11 +212,11 @@ def evaluate_path(n_bins: int, path: NDArray[np.int64], weights: NDArray[np.floa
 
 if __name__ == "__main__":
     max_evals = 10000
-    p1 = BPP.BPP1
-    p2 = BPP.BPP2
-    paths1, fitnesses1 = run_problem(max_evals=max_evals, problem=p1)
-    paths2, fitnesses2 = run_problem(max_evals=max_evals, problem=p2)
-    print_results(problem=p1, best_fitnesses=fitnesses1)
-    print_results(problem=p2, best_fitnesses=fitnesses2)
+    bp_problem_1 = Problem(1)
+    bp_problem_2 = Problem(2)
+    paths_1, fitnesses_1 = run_problem(max_evals=max_evals, problem=bp_problem_1)
+    paths_2, fitnesses_2 = run_problem(max_evals=max_evals, problem=bp_problem_2)
+    print_results(problem=bp_problem_1, best_fitnesses=fitnesses_1)
+    print_results(problem=bp_problem_2, best_fitnesses=fitnesses_2)
 
 
